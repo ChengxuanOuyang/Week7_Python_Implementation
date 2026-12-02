@@ -9,6 +9,12 @@ The [English Week 7 report](Week7_Report_English.pdf) explains the experimental 
 - **Python versus Gwyddion** checks whether four matched classical methods produce the same spatial correction on the same input. The pixelwise comparison allows one constant height offset to account for different zero-height conventions.
 - **Each output versus the clean target** tests whether the correction works for this surface. The removed field, residual and fixed profile show where tilt remains or real features change. Agreement between the two implementations can coexist with an error relative to the clean target.
 
+## Week 8 · Zero-tilt control
+
+The follow-up keeps the Case 3 objects, substrate corrugation and noise fixed while switching the known tilt on and off. It compares the surfaces removed by all-pixel and known-mask first-order fitting, then checks what happens to the same height profile.
+
+[Meeting notes](week8/Week8_Meeting_Notes.md) · [Comparison figure](week8/case3_tilt_control.png) · [Metrics](week8/metrics.csv) · [Python script](week8/run_tilt_control.py)
+
 ## Code
 
 | File | What it does |
