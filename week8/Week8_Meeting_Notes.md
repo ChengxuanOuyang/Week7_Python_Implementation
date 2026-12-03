@@ -14,6 +14,21 @@
 
 **跑前预期**　M0 只改零点。关掉人为倾斜后，如果 M1 仍扣出斜坡，就说明输入中其余成分也能影响平面。排除物体后，预期 O1 扣掉的额外空间趋势会变小。
 
+## 掩膜怎么做？ML1 在哪里用到机器学习？
+
+**掩膜（mask）是一张和高度图对齐的选点图。** 按本项目的拟合掩膜配色，白色表示该像素参与拟合，黑色表示该像素跳过拟合。拟合得到的平面从整张图扣除，物体所在位置也一起校正，仍可用于后续的形貌和剖面比较。
+
+| 方法 | 掩膜来源 | 两种 0.5 的含义 |
+| --- | --- | --- |
+| O1 · 已知掩膜一阶平面调平 | 读取合成 Case 3 存档里的掩膜。代码核对了它和物体真值通道的高度阈值逐像素一致。 | **0.500 nm 是物体高度阈值。** 物体真值通道中，高于该值的像素排除，其余纳入拟合。 |
+| ML1 · 预测掩膜一阶平面调平 | 把原始观测图 C03–06 交给 afMLevel 的预训练 MLMask。包内部先做用于推理的调平、缩放和归一化，U-Net 再预测每个像素属于前景的分数。 | **0.5 是模型输出的概率阈值，无单位。** 程序以此生成二值掩膜，再恢复到原图尺寸并清理小区域。最终返回值 1 的像素参与拟合。 |
+
+**作者怎么训练模型？** afMLevel 作者用真实 AFM 高度图训练 U-Net，并从人工调平后的图像通过自动阈值生成参考掩膜。训练时，网络的像素预测与参考掩膜比较，误差用来更新权重。我们在 Week 7 加载作者发布的权重，用固定权重给 Case 3 生成掩膜。这一步叫**推理（inference）**。ML1 的模型只接收观测图，干净目标用于最后评估校正结果。 [afMLevel 模型卡](https://huggingface.co/Heath-AFM-Lab/afMLevel-mask-unet)
+
+**先扣什么，再扣什么？** O1 和 ML1 的校正都先扣掉同一个全图一阶平面，再在第一步的残差上，用各自选出的像素做一阶最小二乘拟合，最后把第二个平面从整张残差图扣掉。ML1 的掩膜由原始观测图经过模型内部预处理生成，预处理的作用是为网络准备输入。**模型负责选点，最小二乘负责算平面。** [Week 7 Python 实现](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/code/week7_case03.py)
+
+**和本周实验的关系。** ML1 是上周的方法。本周的倾斜开关实验运行了 M0、M1 和 O1，其中 O1 在两次输入上使用同一个已知掩膜。下面的开关结果针对这三组。ML1 的掩膜取决于输入，是否随开关倾斜而变化需要单独检查。
+
 ## 结果
 
 ![Case 3 零倾斜对照图](case3_tilt_control.png)
@@ -45,6 +60,8 @@
 **Result.** With the tilt off, the all-pixel fit still removed a plane with a peak-to-peak range of 9.29 nm. The known-mask fit reduced that range to 1.82 nm. Each plane-fitting method gave the same corrected surface with the imposed tilt on or off, to numerical precision.
 
 **Interpretation.** A first-order fit absorbs the injected plane and any planar trend in the selected heights. Restricting the fit to known substrate pixels reduced the distortion in this case. I used the clean target and a matched cross-section to check what happened to the sample shape.
+
+**How masking works.** A mask selects pixels for fitting. The fitted plane is subtracted across the entire image. O1 uses the known synthetic object map and a height cutoff of 0.500 nm. Week 7’s ML1 uses a pretrained afMLevel U-Net on the observed height map and thresholds its foreground scores at 0.5. The model supplies the pixel selection. Both methods use the same least-squares plane fit. The Week 8 tilt control used the same O1 mask in both runs. [afMLevel model card](https://huggingface.co/Heath-AFM-Lab/afMLevel-mask-unet)
 
 ## 复现 / Reproduce
 
