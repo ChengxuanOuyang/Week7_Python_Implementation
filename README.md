@@ -13,7 +13,7 @@ The [English Week 7 report](Week7_Report_English.pdf) explains the experimental 
 
 The follow-up keeps the Case 3 objects, substrate corrugation and noise fixed while switching the known tilt on and off. It compares the surfaces removed by all-pixel and known-mask first-order fitting, then checks what happens to the same height profile.
 
-[Meeting notes](week8/Week8_Meeting_Notes.md) · [Comparison figure](week8/case3_tilt_control.png) · [Metrics](week8/metrics.csv) · [Python script](week8/run_tilt_control.py)
+[Meeting notes (PDF)](week8/Week8_Meeting_Notes.pdf) · [Markdown](week8/Week8_Meeting_Notes.md) · [Comparison figure](week8/case3_tilt_control.png) · [Metrics](week8/metrics.csv) · [Python script](week8/run_tilt_control.py)
 
 ## Code
 
