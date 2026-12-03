@@ -1,74 +1,137 @@
-# Week 8 · Case 3 零倾斜对照
+# Week 8 · AFM 调平如何改变形貌？
 
-**研究问题**　如果 AFM 输入中没有人为加入的倾斜，平面调平还会扣掉什么？这能帮助解释上周的全图拟合为什么偏离干净目标。
+**Case 3 · Python implementation · 2026-12-03**
 
-## 实验设计
+这周只做一个新的对照实验。用同一张合成 AFM 图，把人为倾斜打开和关掉，再问平面调平究竟扣了什么。关掉倾斜后，全图一阶拟合仍扣出 **9.29 nm** 峰谷差的斜坡。改用已知基底像素拟合，降到 **1.82 nm**，校正后的形貌也更接近干净目标。
 
-上周的合成输入由干净目标、已知倾斜和固定噪声组成。干净目标包含物体与真实基底起伏。本周保留原始输入作 **Tilt ON**，用同一份干净目标和同一份噪声构造 **Tilt OFF**。运行上周的三个方法，前后只切换已知的加性倾斜。
+## 1. 教授的反馈与本周回应
 
-| 方法 | 先扣什么 | 谁参与拟合，后面再扣什么 |
+| 上次会议 | 教授希望我能解释 | 本周如何回应 |
 | --- | --- | --- |
-| M0 · 全图均值归零 | 全图均值 | 全图用来计算同一个常数，到此结束。 |
-| M1 · 全图一阶平面调平 | 全图拟合的一阶平面 | 所有像素都用于拟合，物体和基底都影响结果，到此结束。 |
-| O1 · 已知掩膜一阶平面调平 | 与 M1 相同的首个平面 | 合成数据提供已知基底像素。在初步校正图上用这些像素拟合第二个一阶平面，再从全图扣掉。固定掩膜时，两次扣除的总效果等于直接用已知基底像素拟合原图。 |
+| 4:36–7:36 | Oracle mask 和 learned mask 分别从哪张图、按什么规则选像素？ | 图 1 展示选点与扣除的范围。第 3 节给出 O1 和 ML1 的实际阈值及掩膜来源。 |
+| 7:47–9:22 | Learned mask 的「学习」具体发生在哪里？ | ML1 下分别解释作者如何训练 U-Net、我们怎样用固定权重做推理，以及谁负责拟合平面。 |
+| 9:22–10:38 | 能否画出每种方法，先讲预期，再解释实际结果？代码注释能否更具体？ | 每种方法按流程、预期、实测、适用条件排列。Python 注释说明固定了哪些变量、为什么做高度零点对齐，以及如何验证结果。 |
+| 10:38–11:31 | 各种扣除方法的区别，怎样解释成图中的形貌变化？ | 图 2 把扣除面、校正剖面和有符号残差放在同一条横坐标上，可沿同一个位置追踪误差。 |
 
-**跑前预期**　M0 只改零点。关掉人为倾斜后，如果 M1 仍扣出斜坡，就说明输入中其余成分也能影响平面。排除物体后，预期 O1 扣掉的额外空间趋势会变小。
+时间来自上次会议 transcript 截图。表中的本周回应是这份报告的整理方案。
 
-## 掩膜怎么做？ML1 在哪里用到机器学习？
+## 2. 实验设计与掩膜示意
 
-**掩膜（mask）是一张和高度图对齐的选点图。** 按本项目的拟合掩膜配色，白色表示该像素参与拟合，黑色表示该像素跳过拟合。拟合得到的平面从整张图扣除，物体所在位置也一起校正，仍可用于后续的形貌和剖面比较。
+**原始输入 = 干净目标（物体 + 真实基底起伏）+ 固定噪声 + 人为加上的已知倾斜。** Tilt ON 用原始观测图，Tilt OFF 用相同干净目标加同一份噪声。O1 两次使用同一掩膜。这样可以检查估计的平面里，有多少空间趋势在倾斜为零时依然存在。
 
-| 方法 | 掩膜来源 | 两种 0.5 的含义 |
+本周重跑 **M0、M1、O1**，其余方法引用 Week 7 的实测，用来解释为什么要控制拟合像素和模型阶数。下面的「预期」按方法原理表述，以便与实测逐项核对。
+
+![图 1。Case 3 实际已知掩膜与校正范围](case3_mask_schematic.png)
+
+**图 1。** 左边是原始观测图。中间是 O1 实际用的掩膜，白色参与第二次拟合，黑色物体像素跳过。右边示意扣除范围。拟合完以后，平面在白区和黑区都会被扣除，因此保留了可供测量的整张物体高度图。Week 7 的阶段图还显示了各步实际扣掉的面。 [Week 7 阶段证据图](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/figures/04_stage_evidence.png)
+
+## 3. 每个方法怎么做、预期什么、实际怎样
+
+![九种已评估方法的操作示意](case3_method_schematic.png)
+
+**方法示意。** 浅绿色标出本周重跑的三组。普通一阶段方法的选点用于第一次操作，O1、ML1 和 M6a 的掩膜用于初始平面后的校正。
+
+下文 RMSE 均指与干净目标对齐常数高度零点后的全图误差，单位为 nm。「基底起伏系数」来自基底像素上对已知起伏成分的回归，约 100% 表示该成分幅度接近真值。它衡量的是这一项真实起伏，物体形状还要看剖面。 [Week 7 原始指标表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/metrics_vs_clean.csv)
+
+### M0 · 全图均值归零
+
+- **流程**　输入 → 用全图计算一个均值 → 每个像素减同一个数。
+- **预期与实测**　只移动高度零点。Tilt OFF 的全图 RMSE 为 **0.500**，主要反映加入的噪声。Tilt ON 为 **1.386**，包含未去除的倾斜。两次扣除场的峰谷差都是 **0.00**，因为扣的是常数。
+- **适用与局限**　适合做高度零点基线，保留像素间的高度差。整体倾斜和弯曲也会保留。
+
+### M1 · 全图一阶平面调平
+
+- **流程**　输入 → 用每个像素拟合平面 a + bx + cy → 全图减平面。
+- **预期与实测**　它能扣掉加上去的平面，同时也会吸收全图高度里原有的一阶趋势。Tilt OFF 仍扣掉 **9.29 nm** 峰谷差，Tilt ON 扣掉 **14.56 nm**。两次 RMSE 都是 **2.631**。
+- **适用与局限**　适合背景近似平面，且基底像素在图中分布充分的情况。实现简单，容易核对。较大的物体或分布偏在一边的物体会影响估计的斜率。
+
+### O1 · 已知掩膜一阶平面调平
+
+- **流程**　输入 → 先扣 M1 的全图平面 → 用已知基底像素拟合剩余一阶平面 → 从全图扣掉第二个平面。掩膜来自已知物体通道，高度 **> 0.500 nm** 的像素排除。存档的掩膜与这个规则逐像素一致，约 **83.6%** 像素参加第二次拟合。固定掩膜时，两次扣除的总效果等同于直接用这些像素拟合原图。
+- **预期与实测**　排除凸起后，物体对估计斜率的影响应变小。Tilt OFF 的扣除面峰谷差降到 **1.82 nm**，Tilt ON 为 **7.81 nm**。两次 RMSE 都是 **0.660**，但基底本身的真实起伏和噪声仍会影响拟合。
+- **适用与局限**　适合作为有已知物体位置的合成对照，也对应实测中能独立识别裸露基底时的做法。普通 AFM 图通常需要人工或模型先估计掩膜。
+
+### ML1 · 预测掩膜一阶平面调平
+
+- **流程**　原始观测图 C03–06 → afMLevel 内部预处理 → 预训练 MLMask 对像素打分 → 以 **0.5 概率阈值**生成二值掩膜 → 恢复原图尺寸并清理小区域。Week 7 约 **84.9%** 的像素进入拟合。校正仍是先扣 M1，再用所选像素拟合剩余一阶平面，从全图扣掉。模型内部用于推理的预处理单独作用于网络输入。
+- **机器怎么学的**　作者用真实 AFM 高度图训练 U-Net，并从人工调平后的图生成参考掩膜。训练时用像素预测和参考掩膜之间的误差更新模型权重。我们加载发布的权重给原始观测图选点，权重保持固定。干净目标用于评估输出。 [afMLevel 模型卡](https://huggingface.co/Heath-AFM-Lab/afMLevel-mask-unet)
+- **预期与实测**　预测掩膜选到充分裸露的基底时，结果应接近 O1。Week 7 的 RMSE 为 **0.686**，O1 为 **0.660**，基底起伏系数分别约为 **99.6%** 和 **99.7%**。这一实测来自原始带倾斜图。
+- **适用与局限**　适合物体位置未知、图像又接近模型训练条件的场景。能减少手动选点。漏标凸起或误排基底都会改变拟合。O1 的 **0.500 nm** 是高度阈值，ML1 的 **0.5** 是模型概率阈值。
+
+### M2 · 全图二阶多项式背景扣除
+
+- **流程**　输入 → 用全图拟合总次数为 2 的多项式 → 全图减拟合面。相较一阶，模型多了 x²、xy、y² 三项。
+- **预期与实测**　多出的项能描述弯曲畸变。Case 3 注入的是平面，额外自由度也可能吸收真实结构。Week 7 RMSE **3.869**，高于全图一阶的 **2.631**。
+- **适用与局限**　有证据表明存在扫描器的宽尺度弯曲时有用。物体或真实起伏参与拟合时，误扣风险增加。
+
+### M4 · 已知掩膜二阶多项式背景扣除
+
+- **流程**　输入 → 用和 O1 相同的已知基底像素直接拟合二阶面 → 从全图扣掉，对照 O1 时主要改变拟合阶数。
+- **预期与实测**　掩膜可以减弱物体对拟合的影响，二阶面仍可能吸收基底起伏。Week 7 RMSE **0.919**，基底起伏系数约 **82.0%**。相同掩膜下的 O1 分别为 **0.660** 和 **99.7%**。
+- **适用与局限**　适合有可靠基底选点，同时有独立证据支持背景弯曲的场景。真实基底的慢变化和曲面背景重叠时，需要用剖面或独立参照判断。
+
+### M5 · Gwyddion 自动基底展平（Flatten Base）
+
+- **流程**　按手册，Gwyddion 结合自动掩膜、局部平面方向估计和多项式调平，让代表平坦基底的高度分布峰变尖。本项目使用归档的最终图和总扣除面。
+- **预期与实测**　真实平坦基底经过合理校正后，高度应更集中。Case 3 的基底本身有起伏，Week 7 的基底起伏系数只剩 **13.3%**，RMSE **1.621**。手册里的紫色尖峰表示许多像素高度接近，峰形本身无法给出这些像素的位置或证明样品原本有多平。
+- **适用与局限**　适合预期基底平坦且表面有凸起的图。适用性取决于这个物理假设。Case 3 的归档只支持检查总效果，无法逐步核对内部掩膜和扣除面。 [Gwyddion 官方手册](https://gwyddion.net/documentation/user-guide-en/leveling-and-background.html)
+
+### M6a · afMLevel 完整学习掩膜流程（MLMask）
+
+- **流程**　输入 → 包内初始全图平面调平 → 对初步调平图预测掩膜 → 按掩膜做逐行中位数校正 → 按掩膜再拟合并扣除平面。ML1 的掩膜以原始观测图送入模型接口。两组入口不同，本例存档里的最终拟合掩膜逐像素相同。
+- **预期与实测**　逐行校正可以处理扫描行偏移，也可能吸收真实起伏。Case 3 不含人为加入的行跳变。Week 7 的阶段图能看到逐行扣除形成的水平条带。RMSE 为 **0.989**，高于 ML1 的 **0.686**。相同的掩膜让我们可以把这次差异追踪到整体校正流程，阶段图进一步显示了逐行扣除的空间分布。
+- **适用与局限**　适合有行偏移证据、且每条扫描线仍有足够基底像素的图。可同时处理行偏移和整体斜率，真实沿行形貌也可能部分进入估计。
+
+### M6b · afMLevel 完整背景预测流程（MLBackground）
+
+- **流程**　输入 → 包内初始全图平面调平 → 由背景 U-Net 预测背景高度图 → 对预测背景做三阶逐行拟合 → 扣掉处理后的背景图。该流程不需要先生成物体掩膜。
+- **预期与实测**　背景模型能处理比单个平面更复杂的空间趋势。Week 7 的 RMSE 为 **1.138**，基底起伏系数 **58.6%**。剩余倾斜系数绝对值约 **6.6%**，较小的剩余倾斜与真实起伏损失同时出现。
+- **适用与局限**　适合有复杂背景、且能用参考样品或其他观测验证预测的场景。预测背景可能混入真实基底结构。扣除图和同位置剖面可帮助判断具体扣去了什么。 [afMLevel 源码](https://github.com/mayatek1/afMLevel)
+
+上周档案里的 **M3** 是逐行对齐方法。Case 3 无人为行跳变，因此没有 M3 的独立实测。M6a 包含逐行阶段，其阶段扣除图可用于理解逐行操作的影响。
+
+## 4. 结果怎么读，能得出什么结论？
+
+| Week 8 实测方法 | 扣除面全图峰谷差 OFF / ON（nm） | 对干净目标的 RMSE OFF / ON（nm） |
+| --- | ---: | ---: |
+| M0 · 全图均值归零 | 0.00 / 0.00 | 0.500 / 1.386 |
+| M1 · 全图一阶平面 | 9.29 / 14.56 | 2.631 / 2.631 |
+| O1 · 已知掩膜一阶平面 | 1.82 / 7.81 | 0.660 / 0.660 |
+
+![图 2。零倾斜时的扣除面、校正高度和有符号误差](case3_tilt_control.png)
+
+| 图 2 | 看哪里 | 能得出什么 |
 | --- | --- | --- |
-| O1 · 已知掩膜一阶平面调平 | 读取合成 Case 3 存档里的掩膜。代码核对了它和物体真值通道的高度阈值逐像素一致。 | **0.500 nm 是物体高度阈值。** 物体真值通道中，高于该值的像素排除，其余纳入拟合。 |
-| ML1 · 预测掩膜一阶平面调平 | 把原始观测图 C03–06 交给 afMLevel 的预训练 MLMask。包内部先做用于推理的调平、缩放和归一化，U-Net 再预测每个像素属于前景的分数。 | **0.5 是模型输出的概率阈值，无单位。** 程序以此生成二值掩膜，再恢复到原图尺寸并清理小区域。最终返回值 1 的像素参与拟合。 |
+| **A · 扣掉了什么** | 在 y = 2.500 µm 处看橙线。黑色零线同时对应已知倾斜和居中后的 M0 扣除。 | 橙线从左到右上升，说明全图拟合右边减得多、左边减得少。青线更接近零，说明排除前景后，额外扣掉的斜坡变小。 |
+| **B · 保留了什么** | 看两座峰和峰两侧的基底，三条线都在同一个位置。 | 物体仍然可见，但橙线的右边峰顶和右侧基底都低于干净目标。 |
+| **C · 哪里变形了** | 高于零表示校正图偏高，低于零表示偏低。 | 橙线从左侧的正误差转到右侧的负误差，能直接看到 A 的扣除如何反映到形貌上。青线在这条剖面上更贴近零。 |
 
-**作者怎么训练模型？** afMLevel 作者用真实 AFM 高度图训练 U-Net，并从人工调平后的图像通过自动阈值生成参考掩膜。训练时，网络的像素预测与参考掩膜比较，误差用来更新权重。我们在 Week 7 加载作者发布的权重，用固定权重给 Case 3 生成掩膜。这一步叫**推理（inference）**。ML1 的模型只接收观测图，干净目标用于最后评估校正结果。 [afMLevel 模型卡](https://huggingface.co/Heath-AFM-Lab/afMLevel-mask-unet)
+**本次图像改进**　增加了有符号残差剖面，三个面板共用同一条横坐标。所有高度以 nm 显示。表格中 **9.29 nm 和 1.82 nm** 是整个二维扣除面的峰谷差，图 2 展示的则是其中一条剖面。
 
-**先扣什么，再扣什么？** O1 和 ML1 的校正都先扣掉同一个全图一阶平面，再在第一步的残差上，用各自选出的像素做一阶最小二乘拟合，最后把第二个平面从整张残差图扣掉。ML1 的掩膜由原始观测图经过模型内部预处理生成，预处理的作用是为网络准备输入。**模型负责选点，最小二乘负责算平面。** [Week 7 Python 实现](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/code/week7_case03.py)
+**为什么同一方法开关倾斜后，误差几乎一样？** 对固定像素做一阶最小二乘拟合时，输入加上一个同阶平面，拟合结果就多出这个平面。减回去时，新增平面被精确抵消。每种方法从「干净目标 + 噪声」中估计出的那部分斜坡仍会被扣掉。程序逐像素检查了这一点，M1 和 O1 开关后的最大对齐差异均小于 10⁻¹² nm。 [Week 8 结果表](metrics.csv)
 
-**和本周实验的关系。** ML1 是上周的方法。本周的倾斜开关实验运行了 M0、M1 和 O1，其中 O1 在两次输入上使用同一个已知掩膜。下面的开关结果针对这三组。ML1 的掩膜取决于输入，是否随开关倾斜而变化需要单独检查。
+**研究结论**　这张 Case 3 图支持使用一阶平面作为已知平面干扰的基线，再比较拟合像素的选择。用 Python 与 Gwyddion 对照能检查同一个方法有没有复现，上周 M0、M1、M2、M4 在高度零点对齐后达到数值精度的一致。与干净目标的比较回答形貌是否保留，本周发现全图一阶拟合即使在零倾斜下也会产生系统性误差。这里的证据来自一张合成图和固定掩膜。ML1 在开关倾斜后会不会选中完全相同的像素，需要单独检查。 [Python 与 Gwyddion 对照表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/python_vs_gwyddion.csv)
 
-## 结果
+## 5. Python 代码怎么读
 
-![Case 3 零倾斜对照图](case3_tilt_control.png)
+| 代码位置 | 对应报告中的哪一步 |
+| --- | --- |
+| Week 7 的 `load_archive()` | 读取校准后的 nm 高度、真实起伏、噪声和已知倾斜，同时核对合成关系与 O1 掩膜。 |
+| Week 7 的 `fit_surface(height, keep, degree)` | `keep` 决定哪些像素进入最小二乘。得到的平面或曲面会在每个像素位置求值。 |
+| Week 8 的 `run()` | 创建 Tilt ON 和 Tilt OFF，记录第一次扣除与 O1 的第二次扣除。对照 clean target 时只去掉高度零点差，然后算 RMSE 和峰谷差。 |
+| Week 8 的 `write_figure()` 和 `write_mask_figure()` | 用中间两条像素行插值得到 y = 2.500 µm 的共同剖面，并用实际 O1 掩膜画出选点示意。 |
+| Week 8 的 `write_method_schematic()` | 将两周的流程画在同一张示意图中。 |
 
-**图 A**　在 Tilt OFF 时，已知倾斜是黑色零线。橙色和青色是算法实际扣掉的总平面在同一位置的剖面，绘图时去掉了平面的常数偏移。橙线越往右越高，意味着 M1 越往右减得越多。
-
-**图 B**　同一位置的干净目标和校正结果。以对齐后的全图高度零点来比较，M1 在剖面左侧把基底抬高、在右侧把基底压低，右侧物体峰附近也低于干净目标。O1 的曲线更接近干净目标，但仍能看到残留误差。剖面取在 \(y=2.500\,\mu\mathrm{m}\)，用两条相邻像素行插值得到。
-
-| 方法 | Tilt OFF 扣除面全图峰谷差（nm） | Tilt ON 扣除面全图峰谷差（nm） | Tilt OFF 对干净目标的 RMSE（nm） | Tilt ON 对干净目标的 RMSE（nm） |
-| --- | ---: | ---: | ---: | ---: |
-| M0 · 全图均值归零 | 0.00 | 0.00 | 0.500 | 1.386 |
-| M1 · 全图一阶平面 | 9.29 | 14.56 | 2.631 | 2.631 |
-| O1 · 已知掩膜一阶平面 | 1.82 | 7.81 | 0.660 | 0.660 |
-
-峰谷差是整张扣除图的最大值减最小值。RMSE 是整张校正图与干净目标先对齐常数高度零点后的均方根误差。M0 虽然减了一个常数，峰谷差仍为零。图 A 展示的是一条剖面，表里用的是全图。
-
-## 为什么开、关倾斜时，M1 和 O1 的误差各自一样？
-
-用同一批像素做一阶最小二乘拟合时，**给输入加一个平面，拟合结果就会多出这个平面**。因此，两种方法都把加入的已知平面扣掉了，同时也扣除了它们从「干净目标 + 噪声」里拟合出来的那部分平面。程序逐像素检查了这一点，开、关倾斜时两张对齐后的输出最大差异都小于 \(10^{-12}\) nm。
-
-在这张 Case 3 图上，物体像素进入拟合会明显改变估计的背景。O1 减弱了这个影响。基底本身有真实起伏，所以即使提供已知掩膜，拟合出的平面仍可能带走一部分真实形貌。本实验针对一张合成图、固定掩膜和一阶模型。
-
-## Meeting English
-
-**Question.** Does first-order levelling remove a spatial trend when there is no imposed tilt?
-
-**Design.** I reran the Week 7 fits on two Case 3 inputs with identical objects, genuine substrate corrugation and noise. I switched the known additive tilt on and off. I compared mean subtraction, an all-pixel first-order fit, and a first-order fit restricted to known substrate pixels.
-
-**Result.** With the tilt off, the all-pixel fit still removed a plane with a peak-to-peak range of 9.29 nm. The known-mask fit reduced that range to 1.82 nm. Each plane-fitting method gave the same corrected surface with the imposed tilt on or off, to numerical precision.
-
-**Interpretation.** A first-order fit absorbs the injected plane and any planar trend in the selected heights. Restricting the fit to known substrate pixels reduced the distortion in this case. I used the clean target and a matched cross-section to check what happened to the sample shape.
-
-**How masking works.** A mask selects pixels for fitting. The fitted plane is subtracted across the entire image. O1 uses the known synthetic object map and a height cutoff of 0.500 nm. Week 7’s ML1 uses a pretrained afMLevel U-Net on the observed height map and thresholds its foreground scores at 0.5. The model supplies the pixel selection. Both methods use the same least-squares plane fit. The Week 8 tilt control used the same O1 mask in both runs. [afMLevel model card](https://huggingface.co/Heath-AFM-Lab/afMLevel-mask-unet)
-
-## 复现 / Reproduce
-
-From the Week 8 folder, use the Week 7 Python environment and pass the path to your copy of the existing synthetic Gwyddion archive. The script reuses the Week 7 archive loader and plane fitting code. A fresh environment needs NumPy, Matplotlib and gwyfile for this experiment.
+使用 Week 7 的 Python 环境，从 Week 8 目录运行。重跑需要现有的合成 Gwyddion 档案，以及 NumPy、Matplotlib 和 gwyfile。
 
 ```sh
 python run_tilt_control.py "/path/to/case03-1_saved_2026-10-27.gwy"
 ```
 
-[Python script](run_tilt_control.py) · [Full numerical results](metrics.csv)
+[Week 8 Python 脚本](run_tilt_control.py) · [Week 7 Python 实现](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/code/week7_case03.py)
+
+## 6. Meeting English
+
+> I switched off the known tilt in Case 3 while keeping the objects, substrate corrugation and noise fixed. I expected the all-pixel fit to remove some slope even with the tilt off, because it also sees the objects. It removed a plane with a peak-to-peak range of 9.29 nm. Using the known substrate mask reduced that range to 1.82 nm. The signed residual shows where the all-pixel fit raises the left side and lowers the right side relative to the clean target.
+>
+> The mask selects which pixels estimate the plane. I subtract the fitted plane everywhere, including over the objects. O1 uses known synthetic object heights and a 0.500 nm cutoff. In Week 7, ML1 used a pretrained U-Net and a probability cutoff of 0.5. The model selected the pixels and least squares estimated the plane. For Week 8, I used a fixed oracle mask in the tilt control.
