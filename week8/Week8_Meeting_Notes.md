@@ -110,9 +110,36 @@
 
 **为什么同一方法开关倾斜后，误差几乎一样？** 对固定像素做一阶最小二乘拟合时，输入加上一个同阶平面，拟合结果就多出这个平面。减回去时，新增平面被精确抵消。每种方法从「干净目标 + 噪声」中估计出的那部分斜坡仍会被扣掉。程序逐像素检查了这一点，M1 和 O1 开关后的最大对齐差异均小于 10⁻¹² nm。 [Week 8 结果表](metrics.csv)
 
-**研究结论**　这张 Case 3 图支持使用一阶平面作为已知平面干扰的基线，再比较拟合像素的选择。用 Python 与 Gwyddion 对照能检查同一个方法有没有复现，上周 M0、M1、M2、M4 在高度零点对齐后达到数值精度的一致。与干净目标的比较回答形貌是否保留，本周发现全图一阶拟合即使在零倾斜下也会产生系统性误差。这里的证据来自一张合成图和固定掩膜。ML1 在开关倾斜后会不会选中完全相同的像素，需要单独检查。 [Python 与 Gwyddion 对照表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/python_vs_gwyddion.csv)
+## 5. Week 7 控制变量比较与两周结论
 
-## 5. Python 代码怎么读
+以下 Week 7 比较使用同一张带倾斜的输入 C03–06、同一个干净目标和相同的高度对齐规则。RMSE 越小，表示整张图越接近干净目标。基底起伏系数越接近 100%，表示已知基底起伏的幅度保留得越好。
+
+| 对比组 | 固定了什么、改变了什么 | 实测与解释 |
+| --- | --- | --- |
+| **M1 全图一阶 → O1 已知掩膜一阶 → ML1 预测掩膜一阶** | 固定一阶平面和最小二乘，只改变选点规则。M1 对 O1 检查排除前景的作用，O1 对 ML1 检查预测掩膜能否接近已知掩膜。 | RMSE 依次为 **2.631、0.660、0.686 nm**。基底起伏系数为 **95.3%、99.7%、99.6%**。本例中，排除物体明显减小误差，预测掩膜的结果接近已知掩膜。 |
+| **M1 全图一阶 → M2 全图二阶** | 固定全图像素，只提高多项式阶数。 | RMSE 从 **2.631** 升至 **3.869 nm**。在有前景且人为干扰是平面的输入上，二阶曲面增加了变形。 |
+| **O1 已知掩膜一阶 → M4 已知掩膜二阶** | 固定同一张已知掩膜，只改变背景模型阶数。 | RMSE 从 **0.660** 升至 **0.919 nm**，基底起伏系数从 **99.7%** 降到 **82.0%**。即使选点相同，二阶曲面也多扣掉了一部分真实起伏。 |
+| **ML1 预测掩膜一阶 → M6a 完整 MLMask** | 本例归档确认两组初始平面在数值精度内一致，最终拟合掩膜逐像素相同。M6a 在最终平面前增加掩膜逐行中位数校正。 | RMSE 从 **0.686** 升至 **0.989 nm**，基底起伏系数从 **99.6%** 降至 **97.1%**。阶段扣除图中的水平条带显示了逐行步骤具体改动的空间位置。 |
+| **M6a 完整 MLMask ↔ M6b 完整 MLBackground** | 输入和评估相同。学习目标和后续扣除步骤一起变化，因此这组比较评估整条流程。 | RMSE 为 **0.989 / 1.138 nm**，基底起伏系数为 **97.1% / 58.6%**，剩余倾斜系数绝对值约 **34.6% / 6.6%**。M6b 在本例留下的倾斜更少，同时压低了更多真实起伏。 |
+
+[Week 7 指标表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/metrics_vs_clean.csv) · [逐步扣除图](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/figures/04_stage_evidence.png)
+
+### ML1、M6a、M6b 的区别
+
+| 方法 | 先扣什么 | 模型输出及用途 | 接下来扣什么 |
+| --- | --- | --- | --- |
+| **ML1 · 预测掩膜一阶平面** | M1 的全图一阶平面 | 把原始观测图交给 MLMask 接口，预测的是**哪些像素可以参与拟合**。包内部另有推理预处理。 | 用选出像素拟合剩余的一阶平面，从整张图扣掉。 |
+| **M6a · 完整 MLMask** | afMLevel 的初始全图平面 | 用初步调平图调用同一个预训练掩膜模型。结果也用于**选择拟合像素**。 | 先按掩膜扣逐行中位数，再用掩膜拟合并扣最终平面。 |
+| **M6b · 完整 MLBackground** | afMLevel 的初始全图平面 | 另一套预训练模型直接预测**各位置应扣多少高度**，流程无需前景掩膜。 | 对模型预测的背景高度做三阶逐行拟合，再从初步调平图扣掉这一背景。 |
+
+**从这些对照能得出什么？**
+
+- **看背景校正，也要看物体和基底有没有变形。** M0 在带倾斜输入上的 RMSE 为 **1.386 nm**，虽然它保留了空间倾斜，仍比全图一阶的 **2.631 nm** 小。Gwyddion M5 的剩余倾斜绝对值仅约 **4.8%**，但基底起伏系数约为 **13.3%**。这些结果说明单看图有多平、剩余倾斜有多少，都不足以判断形貌保真度。
+- **全图分数和单个物体的位置可以给出不同评价。** Week 7 固定剖面的左峰测点，M6a 的有符号误差约 **−0.02 nm**，ML1 约 **+0.61 nm**。在右峰测点则是 **−0.62 nm** 和 **+0.05 nm**，而 ML1 的全图 RMSE 较低。汇报时应同时看两个峰、周围基底和全图误差。 [固定剖面测点误差表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/profile_truth_peak_errors.csv)
+- **区分软件复现和形貌验证。** 上周 M0、M1、M2、M4 在 Python 和 Gwyddion 中对齐高度零点后达到数值精度的一致，这验证了对应操作。与干净目标的比较才检验校正后的形貌。 [Python 与 Gwyddion 对照表](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/tables/python_vs_gwyddion.csv)
+- **Week 8 补上了原因证据。** 倾斜关掉后，全图一阶仍扣出 **9.29 nm** 峰谷差，而 O1 为 **1.82 nm**。对于这张输入，应先用一阶模型比较选点，再根据独立证据决定是否需要弯曲或逐行校正。这个结论来自一张合成图。开关倾斜时 ML1 是否仍选中相同像素，需要单独验证。
+
+## 6. Python 代码怎么读
 
 | 代码位置 | 对应报告中的哪一步 |
 | --- | --- |
@@ -130,8 +157,10 @@ python run_tilt_control.py "/path/to/case03-1_saved_2026-10-27.gwy"
 
 [Week 8 Python 脚本](run_tilt_control.py) · [Week 7 Python 实现](https://github.com/ChengxuanOuyang/Week7_Python_Implementation/blob/main/code/week7_case03.py)
 
-## 6. Meeting English
+## 7. Meeting English
 
 > I switched off the known tilt in Case 3 while keeping the objects, substrate corrugation and noise fixed. I expected the all-pixel fit to remove some slope even with the tilt off, because it also sees the objects. It removed a plane with a peak-to-peak range of 9.29 nm. Using the known substrate mask reduced that range to 1.82 nm. The signed residual shows where the all-pixel fit raises the left side and lowers the right side relative to the clean target.
 >
 > The mask selects which pixels estimate the plane. I subtract the fitted plane everywhere, including over the objects. O1 uses known synthetic object heights and a 0.500 nm cutoff. In Week 7, ML1 used a pretrained U-Net and a probability cutoff of 0.5. The model selected the pixels and least squares estimated the plane. For Week 8, I used a fixed oracle mask in the tilt control.
+>
+> The Week 7 controls help explain why. At fixed first-order fitting, changing the fit pixels reduced the error. With the same oracle mask, switching to a quadratic fit removed more genuine corrugation. ML1 and M6a used the same fit pixels on this input, and M6a added row correction. M6b instead predicted a background height field and left less tilt, with a larger loss of corrugation.
